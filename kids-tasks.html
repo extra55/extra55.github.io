@@ -565,6 +565,14 @@
       text-align: center;
     }
 
+    .otp-verify-box {
+      background: #f0fdfa;
+      border: 2px solid #5eead4;
+      border-radius: 16px;
+      padding: 14px;
+      margin-top: 10px;
+    }
+
     .quick-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -732,7 +740,7 @@
       <div class="card">
         <h2 id="loginHeading" style="margin-top:0; text-align:center;">تسجيل الدخول</h2>
         <div class="form-group">
-          <label>اسم المستخدم</label>
+          <label id="loginUsernameLabel">اسم المستخدم</label>
           <input type="text" id="loginUsername" class="form-control" placeholder="أدخل اسم المستخدم" />
         </div>
         <div class="form-group">
@@ -743,13 +751,31 @@
 
         <div id="parentRegisterBox" class="hidden" style="margin-top:16px; border-top:1px solid #e2e8f0; padding-top:14px;">
           <p style="font-size:13px; color:#64748b; margin:0 0 10px;">ليس لديك حساب أبوين بعد؟ أنشئ حساباً جديداً (تجربة مجانية 7 أيام):</p>
-          <div class="form-group">
-            <input type="text" id="regParentUser" class="form-control" placeholder="اسم مستخدم جديد للأبوين" />
+          <div id="parentRegStep1">
+            <div class="form-group">
+              <input type="text" id="regParentUser" class="form-control" placeholder="اسم مستخدم جديد للأبوين" />
+            </div>
+            <div class="form-group">
+              <input type="tel" id="regParentPhone" class="form-control" placeholder="رقم الهاتف واتساب (مثال: 07701234567)" />
+            </div>
+            <div class="form-group">
+              <input type="password" id="regParentPass" class="form-control" placeholder="كلمة مرور جديدة" />
+            </div>
+            <button class="btn btn-parent btn-block" id="sendOtpBtn" onclick="handleSendParentOtp()">إرسال رمز التحقق عبر واتساب 📲</button>
           </div>
-          <div class="form-group">
-            <input type="password" id="regParentPass" class="form-control" placeholder="كلمة مرور جديدة" />
+
+          <div id="parentRegStep2" class="otp-verify-box hidden">
+            <p style="font-size:13px; color:#0f766e; font-weight:700; margin:0 0 8px;">
+              تم إرسال رمز التحقق عبر واتساب إلى الرقم: <span id="otpTargetPhoneDisplay" dir="ltr"></span>
+            </p>
+            <div class="form-group">
+              <input type="text" id="regParentOtpCode" class="form-control" inputmode="numeric" maxlength="6" placeholder="أدخل رمز التحقق (OTP)" style="text-align:center; letter-spacing:4px; font-weight:800; font-size:18px;" />
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-success" style="flex:2;" id="verifyOtpBtn" onclick="handleRegisterParent()">تأكيد الرمز وإنشاء الحساب ✅</button>
+              <button class="btn btn-ghost" style="flex:1;" onclick="resetParentOtpStep()">تعديل الرقم</button>
+            </div>
           </div>
-          <button class="btn btn-parent btn-block" onclick="handleRegisterParent()">إنشاء حساب أبوين</button>
         </div>
       </div>
     </div>
@@ -1171,6 +1197,7 @@
     let childDataCache = null;
     let parentTasksCache = [];
     let parentChildrenCache = [];
+    let pendingOtpRequestId = "";
     let currentSupportWhatsapp = "";
     let currentSalesWhatsapp = "07803342472";
     let currentSubscriptionPrice = "3000";
@@ -1278,7 +1305,7 @@
       el.textContent = msg;
       el.classList.remove("hidden");
       clearTimeout(window.toastTimer);
-      window.toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+      window.toastTimer = setTimeout(() => el.classList.add("hidden"), 3500);
     }
 
     function updateSupportButtonUI(isSubscribed, whatsappNumber) {
@@ -1320,16 +1347,21 @@
       document.getElementById("loginScreen").classList.remove("hidden");
       document.getElementById("loginUsername").value = "";
       document.getElementById("loginPassword").value = "";
+      resetParentOtpStep();
 
       if (role === "child") {
         document.body.classList.remove("parent-mode");
         document.getElementById("loginRoleBadge").textContent = "حساب الطفل 🦁";
         document.getElementById("loginHeading").textContent = "دخول البطل الصغير";
+        document.getElementById("loginUsernameLabel").textContent = "اسم المستخدم";
+        document.getElementById("loginUsername").placeholder = "أدخل اسم المستخدم";
         document.getElementById("parentRegisterBox").classList.add("hidden");
       } else {
         document.body.classList.add("parent-mode");
         document.getElementById("loginRoleBadge").textContent = "حساب الأبوين 👨‍👩‍👧‍👦";
         document.getElementById("loginHeading").textContent = "دخول الأبوين";
+        document.getElementById("loginUsernameLabel").textContent = "اسم المستخدم أو رقم الهاتف";
+        document.getElementById("loginUsername").placeholder = "أدخل اسم المستخدم أو رقم الهاتف";
         document.getElementById("parentRegisterBox").classList.remove("hidden");
       }
 
@@ -1414,18 +1446,70 @@
       }
     }
 
-    async function handleRegisterParent() {
-      const username = document.getElementById("regParentUser").value.trim();
-      const password = document.getElementById("regParentPass").value.trim();
-      if (!username || !password) return showToast("أدخل اسم مستخدم وكلمة مرور جديدة");
+    function resetParentOtpStep() {
+      pendingOtpRequestId = "";
+      document.getElementById("regParentOtpCode").value = "";
+      document.getElementById("parentRegStep2").classList.add("hidden");
+      document.getElementById("parentRegStep1").classList.remove("hidden");
+    }
 
-      const res = await callApi({ action: "registerParent", username, password });
-      showToast(res.message);
-      if (res.success) {
-        document.getElementById("loginUsername").value = username;
-        document.getElementById("loginPassword").value = password;
-        document.getElementById("regParentUser").value = "";
-        document.getElementById("regParentPass").value = "";
+    async function handleSendParentOtp() {
+      const username = document.getElementById("regParentUser").value.trim();
+      const phone = document.getElementById("regParentPhone").value.trim();
+      const password = document.getElementById("regParentPass").value.trim();
+      if (!username || !phone || !password) return showToast("أدخل اسم المستخدم ورقم الهاتف وكلمة المرور");
+
+      const btn = document.getElementById("sendOtpBtn");
+      btn.disabled = true;
+      btn.textContent = "جاري إرسال الرمز...";
+
+      try {
+        const res = await callApi({ action: "sendParentOtp", username, phone, password });
+        showToast(res.message);
+        if (res.success && res.requestId) {
+          pendingOtpRequestId = res.requestId;
+          document.getElementById("otpTargetPhoneDisplay").textContent = res.phone || phone;
+          document.getElementById("parentRegStep1").classList.add("hidden");
+          document.getElementById("parentRegStep2").classList.remove("hidden");
+          document.getElementById("regParentOtpCode").focus();
+        }
+      } catch (e) {
+        showToast("تعذر الاتصال بالخادم لإرسال رمز التحقق");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "إرسال رمز التحقق عبر واتساب 📲";
+      }
+    }
+
+    async function handleRegisterParent() {
+      const code = document.getElementById("regParentOtpCode").value.trim();
+      if (!pendingOtpRequestId) return showToast("يرجى طلب رمز التحقق أولاً");
+      if (!code) return showToast("أدخل رمز التحقق المرسل عبر واتساب");
+
+      const btn = document.getElementById("verifyOtpBtn");
+      btn.disabled = true;
+      btn.textContent = "جاري التحقق...";
+
+      try {
+        const res = await callApi({
+          action: "registerParent",
+          requestId: pendingOtpRequestId,
+          code: code
+        });
+        showToast(res.message);
+        if (res.success) {
+          document.getElementById("loginUsername").value = res.username || document.getElementById("regParentUser").value.trim();
+          document.getElementById("loginPassword").value = res.password || document.getElementById("regParentPass").value.trim();
+          document.getElementById("regParentUser").value = "";
+          document.getElementById("regParentPhone").value = "";
+          document.getElementById("regParentPass").value = "";
+          resetParentOtpStep();
+        }
+      } catch (e) {
+        showToast("تعذر التحقق من الرمز، حاول مرة أخرى");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "تأكيد الرمز وإنشاء الحساب ✅";
       }
     }
 
